@@ -16,6 +16,7 @@ import re
 import sys
 import time
 import urllib.request
+import unicodedata
 
 CHANNEL = "movies_4_u_news"
 BASE = f"https://t.me/s/{CHANNEL}"
@@ -67,6 +68,142 @@ GMAP = {
     'انمي': 'أنمي', 'أنمي': 'أنمي', 'anime': 'أنمي',
     'خوارق': 'خوارق', 'supernatural': 'خوارق',
 }
+
+
+
+# ---------- IMDb lookup (no key) ----------
+IMDB_SUGGEST = 'https://v2.sg.media-imdb.com/suggestion/x/%s.json'
+IMDB_GQL = 'https://api.graphql.imdb.com/'
+SERIES_TYPES = {'tv series', 'tv mini-series', 'tv movie'}
+COLLECTION = re.compile(r'جميع\s*الأجزاء|جميع\s*الاجزاء|سلسلة\s*افلام|سلسلة\s*أفلام|كل\s*الأجزاء|'
+                        r'جميع\s*المواسم|كامل\s*المواسم|all\s*parts|complete\s*collection', re.I)
+NOISE = re.compile(r'\s*(?:الموسم|الجزء)\s*\S+', re.I)
+LOOKUP_BUDGET = 700
+LOOKUP_SLEEP = 0.25
+
+
+def norm_title(s):
+    s = unicodedata.normalize('NFKD', s or '').lower()
+    s = re.sub(r'[^a-z0-9\u0600-\u06ff ]', '', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def http_json(url, body=None, timeout=20):
+    h = {'User-Agent': UA}
+    data = None
+    if body is not None:
+        h['Content-Type'] = 'application/json'
+        h['Accept'] = 'application/json'
+        h['Origin'] = 'https://www.imdb.com'
+        h['Referer'] = 'https://www.imdb.com/'
+        h['x-imdb-client-name'] = 'imdb-web-next'
+        data = json.dumps(body).encode('utf-8')
+    req = urllib.request.Request(url, data=data, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode('utf-8', 'replace'))
+
+
+def imdb_lookup(title, year, is_series, budget):
+    term = NOISE.sub('', re.sub(r'\s*/\s*$', '', title or '')).strip()
+    if not term:
+        return None, [], None, 'no title'
+    if COLLECTION.search(title or ''):
+        return None, [], None, 'collection post'
+    if budget['left'] <= 1:
+        return None, [], None, 'budget'
+    try:
+        sug = http_json(IMDB_SUGGEST % urllib.parse.quote(term.lower()))
+    except Exception as e:
+        return None, [], None, 'suggest failed: %s' % type(e).__name__
+    budget['left'] -= 1
+    cands = []
+    for e in sug.get('d', []) or []:
+        tid = str(e.get('id', ''))
+        if not tid.startswith('tt'):
+            continue
+        if norm_title(e.get('l')) != norm_title(term):
+            continue
+        typ = (e.get('q') or '').lower()
+        if is_series and typ not in SERIES_TYPES:
+            continue
+        if not is_series and typ in SERIES_TYPES:
+            continue
+        cands.append((tid, e.get('y')))
+    if not cands:
+        return None, [], None, 'no title match'
+    pick = cands
+    if year:
+        try:
+            y = int(str(year)[:4])
+        except ValueError:
+            y = None
+        if y:
+            exact = [c for c in pick if str(c[1]) == str(y)]
+            near = [c for c in pick if c[1] and abs(int(c[1]) - y) <= 1]
+            pick = exact or near
+            if not pick:
+                return None, [], None, 'year mismatch'
+    if len(pick) > 1:
+        return None, [], None, 'ambiguous (%d candidates)' % len(pick)
+    tid = pick[0][0]
+    if budget['left'] <= 0:
+        return None, [], None, 'budget'
+    q = {'query': 'query($id:ID!){title(id:$id){id titleText{text} releaseYear{year} '
+                  'ratingsSummary{aggregateRating voteCount} genres{genres{text}}}}',
+         'variables': {'id': tid}}
+    try:
+        res = http_json(IMDB_GQL, q)
+    except Exception as e:
+        return None, [], None, 'graphql failed: %s' % type(e).__name__
+    budget['left'] -= 1
+    t = ((res.get('data') or {}).get('title') or {})
+    rs = t.get('ratingsSummary') or {}
+    rating = rs.get('aggregateRating')
+    votes = rs.get('voteCount') or 0
+    if rating is None or votes < 25:
+        return None, [], tid, 'no score'
+    genres = []
+    for g in ((t.get('genres') or {}).get('genres') or []):
+        ar = GMAP.get((g.get('text') or '').lower())
+        if ar and ar not in genres:
+            genres.append(ar)
+    return str(rating), genres, tid, 'ok'
+
+
+def enrich(records, budget):
+    filled = blank = 0
+    reasons = {}
+    for rec in records:
+        if not rec.get('e'):
+            continue
+        need_rating = not rec.get('r')
+        need_genre = not rec.get('g')
+        if not (need_rating or need_genre):
+            continue
+        rating, genres, iid, reason = imdb_lookup(rec.get('t'), rec.get('y'),
+                                                  rec.get('k') == 'مسلسل', budget)
+        if reason == 'budget':
+            print('  lookup budget reached')
+            break
+        if rating is None and not genres:
+            blank += 1
+            reasons[reason] = reasons.get(reason, 0) + 1
+            print('  lookup #%s %r -> blank (%s)' % (rec['id'], rec.get('t'), reason))
+        else:
+            filled += 1
+            if rating and need_rating:
+                rec['r'] = rating
+            if genres and need_genre:
+                rec['g'] = genres
+            rec['rs'] = 'imdb'
+            if iid:
+                rec['iid'] = iid
+            print('  lookup #%s %r -> imdb rating=%s genres=%s (applied rating=%s genres=%s)'
+                  % (rec['id'], rec.get('t'), rating, genres,
+                     bool(rating and need_rating), bool(genres and need_genre)))
+        time.sleep(LOOKUP_SLEEP)
+    print('lookup: %d filled, %d blank, %s' % (filled, blank, reasons))
+    return filled, blank
 
 
 def se(s):
@@ -353,6 +490,9 @@ def main():
     records = dict(existing)
     for rec in added + updated:
         records[rec['id']] = rec
+
+    budget = {'left': LOOKUP_BUDGET}
+    enrich([records[k] for k in sorted(records, reverse=True)], budget)
     out = [records[k] for k in sorted(records, reverse=True)]
     with open(DATA, 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
