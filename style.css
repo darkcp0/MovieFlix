@@ -133,6 +133,7 @@ img{display:block;max-width:100%}
   display:grid; grid-template-columns:repeat(auto-fill,minmax(124px,1fr));
   gap:14px 10px; padding:0 var(--pad);
 }
+.grid .card{width:auto}
 .chips{display:flex; gap:8px; overflow-x:auto; padding:0 var(--pad) 14px; scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{
