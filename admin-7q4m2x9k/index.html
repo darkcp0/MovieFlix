@@ -101,6 +101,7 @@ h2{font-size:17px;margin:6px 0 4px}
     return Object.keys(byId).map(function(k){return byId[k];}).sort(function(a,b){return b.id-a.id;});
   }
   function save(){
+    if(!tok()){ toast('أضف مفتاح GitHub أولاً للحفظ',true); location.hash='#/token'; return Promise.reject(new Error('no token')); }
     var body={message:'Admin panel: update overrides',content:b64enc(JSON.stringify({deleted:ov.deleted,edits:ov.edits,added:ov.added},null,1)),branch:BRANCH};
     if(ov._sha) body.sha=ov._sha;
     return gh('overrides.json',{method:'PUT',body:body}).then(function(res){
@@ -135,8 +136,8 @@ h2{font-size:17px;margin:6px 0 4px}
 
   // ---------- views ----------
   function render(){
-    if(!tok()) return renderToken();
-    outBtn.hidden=false; addBtn.hidden=false;
+    if(location.hash==='#/token') return renderToken();
+    outBtn.hidden=false; outBtn.textContent = tok()? 'خروج' : 'المفتاح'; addBtn.hidden=false;
     if(location.hash.indexOf('#/edit/')===0) return renderEdit(+location.hash.split('/')[2]);
     if(location.hash==='#/add') return renderAdd();
     return renderList();
@@ -159,7 +160,7 @@ h2{font-size:17px;margin:6px 0 4px}
       gh('',{}).then(function(repo){
         if(!repo.permissions || !repo.permissions.push) throw new Error('المفتاح لا يملك صلاحية الكتابة على هذا المستودع');
         return loadOverrides().then(loadCatalogue);
-      }).then(function(){ toast('تم حفظ المفتاح'); }).catch(function(e){
+      }).then(function(){ toast('تم حفظ المفتاح'); location.hash=''; render(); }).catch(function(e){
         localStorage.removeItem(LS); toast('المفتاح غير صالح: '+e.message,true);
       });
     };
@@ -246,14 +247,15 @@ h2{font-size:17px;margin:6px 0 4px}
   }
 
   outBtn.onclick=function(){
+    if(!tok()){ location.hash='#/token'; return; }
     if(!confirm('خروج ومسح المفتاح من هذا المتصفح؟')) return;
     localStorage.removeItem(LS); ov={deleted:[],edits:{},added:[]}; location.hash=''; render();
   };
   addBtn.onclick=function(){ location.hash='#/add'; };
   window.addEventListener('hashchange',render);
 
-  if(tok()){ loadOverrides().then(loadCatalogue).catch(function(e){ toast('تعذّر قراءة overrides: '+e.message,true); loadCatalogue(); }); }
-  else { render(); }
+  loadCatalogue();
+  if(tok()){ loadOverrides().then(loadCatalogue).catch(function(e){ toast('تعذّر قراءة overrides: '+e.message,true); }); }
 })();
 </script>
 </body>
