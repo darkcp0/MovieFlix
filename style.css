@@ -182,7 +182,7 @@ img{display:block;max-width:100%}
   .dposter{max-width:170px}
   .frame-wrap iframe{height:520px}
   .dback{height:300px}
-  .grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:12px 8px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:16px 14px}
 }
 .cacts a svg{width:11px;height:11px;fill:currentColor;flex:none}
 .dposter{max-width:none}
