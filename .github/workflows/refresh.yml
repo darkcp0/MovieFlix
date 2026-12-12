@@ -2,7 +2,7 @@ name: Refresh catalogue
 
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: refresh
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   refresh:
