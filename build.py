@@ -8,6 +8,7 @@ posts already stored, downloads the poster of each new post and rewrites data.js
 Idempotent: data.json is keyed by post id. A post already stored is skipped unless
 its caption changed; a re-run imports nothing twice.
 """
+import hashlib
 import html
 import json
 import os
@@ -256,7 +257,8 @@ def page_posts(page_html):
             'text': txt.group(1) if txt else '',
             'photos': photos,
             'views': parse_views(views.group(1)) if views else 0,
-            'hash': str(abs(hash((txt.group(1) if txt else '') + ''.join(photos))) % (10 ** 12)),
+            'hash': hashlib.sha1(((txt.group(1) if txt else '') + '|' + ''.join(photos))
+                                 .encode('utf-8')).hexdigest()[:16],
         })
     return posts
 
