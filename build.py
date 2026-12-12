@@ -24,6 +24,7 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124 Safari/537.36")
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data.json")
+STORE = os.path.join(ROOT, "store.json")
 POSTERS = os.path.join(ROOT, "posters")
 LOG = os.path.join(ROOT, "import-log.json")
 MAX_PAGES = 80
@@ -495,9 +496,12 @@ def download_poster(url, path):
 def main():
     os.makedirs(POSTERS, exist_ok=True)
     existing = {}
-    if os.path.exists(DATA):
-        with open(DATA, encoding='utf-8') as f:
+    src = STORE if os.path.exists(STORE) else DATA
+    if os.path.exists(src):
+        with open(src, encoding='utf-8') as f:
             for rec in json.load(f):
+                if src == DATA and rec.get('rs') == 'panel':
+                    continue  # legacy: a panel value baked into data.json, re-import it
                 existing[rec['id']] = rec
     known = set(existing)
     print(f'store: {len(known)} posts already imported')
@@ -552,11 +556,15 @@ def main():
     for rec in added + updated:
         records[rec['id']] = rec
 
-    apply_overrides(records)
-
     budget = {'left': LOOKUP_BUDGET}
     enrich([records[k] for k in sorted(records, reverse=True)], budget)
-    out = [records[k] for k in sorted(records, reverse=True)]
+    with open(STORE, 'w', encoding='utf-8') as f:
+        json.dump([records[k] for k in sorted(records, reverse=True)], f,
+                  ensure_ascii=False, separators=(',', ':'))
+
+    published = {k: dict(v) for k, v in records.items()}
+    apply_overrides(published)
+    out = [published[k] for k in sorted(published, reverse=True)]
     with open(DATA, 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
 
