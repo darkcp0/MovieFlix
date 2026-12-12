@@ -30,11 +30,23 @@ label{display:block;margin:12px 0 6px;color:var(--dim);font-size:13px}
 .row{display:flex;gap:8px;margin-top:8px}
 .hint{color:var(--dim);font-size:12.5px;line-height:1.8}
 .bar{position:fixed;inset-inline:0;bottom:0;background:rgba(11,11,15,.98);border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:space-between}
-.toast{position:fixed;inset-inline:14px;bottom:86px;background:#1f2b22;border:1px solid #2f6b40;color:#d7f5df;padding:11px 13px;border-radius:10px;font-size:13.5px;display:none}
+.toast{position:fixed;inset-inline:14px;bottom:86px;background:#1f2b22;border:1px solid #2f6b40;color:#d7f5df;padding:11px 13px;border-radius:10px;font-size:13.5px;display:none;z-index:40}
 .toast.err{background:#2b1d1f;border-color:#6b2f36;color:#f5d7dc}
 .pill{display:inline-block;padding:3px 8px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;color:var(--dim);margin-inline-end:6px}
 h2{font-size:17px;margin:6px 0 4px}
 .grow{flex:1}
+.banner{background:#1a1a22;border-bottom:1px solid var(--line);padding:10px 14px;display:flex;gap:10px;align-items:center;font-size:12.5px;color:var(--dim);line-height:1.6}
+.banner .grow{flex:1;min-width:0}
+.banner button{padding:7px 11px;font-size:12.5px;flex:none}
+.banner.ok{background:#12211a;border-color:#22402e;color:#bfe6cc}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.62);display:none;align-items:flex-end;z-index:50}
+.sheet.on{display:flex}
+.sheet .box{background:var(--card);border:1px solid var(--line);border-radius:14px 14px 0 0;padding:16px;width:100%;max-width:760px;margin:0 auto}
+.sheet h3{margin:0 0 6px;font-size:16px}
+.sheet .err{color:#f5a3ad;font-size:12.5px;margin-top:8px;min-height:18px;line-height:1.6}
+.sheet details{margin-top:10px}
+.sheet summary{cursor:pointer;color:var(--dim);font-size:12.5px}
+.loading{color:var(--dim);padding:24px 0;text-align:center}
 </style>
 </head>
 <body>
@@ -43,11 +55,22 @@ h2{font-size:17px;margin:6px 0 4px}
   <span class="pill">لوحة الإدارة</span>
   <span class="sp">
     <button class="sm ghost" id="out" hidden>خروج</button>
-    <button class="sm primary" id="addBtn" hidden>+ إضافة</button>
+    <button class="sm primary" id="addBtn">+ إضافة</button>
   </span>
 </header>
-<main id="view"></main>
+<div class="banner" id="banner" hidden></div>
+<main id="view"><div class="loading">جارٍ تحميل العناوين…</div></main>
 <div class="bar" id="bar" hidden></div>
+<div class="sheet" id="sheet"><div class="box">
+  <h3 id="sheetTitle">أضف مفتاح GitHub</h3>
+  <p class="hint" id="sheetSub">يُطلب المفتاح مرة واحدة عند أول حفظ. يبقى في هذا المتصفح فقط، وزر «خروج» يمسحه.</p>
+  <input id="tk" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false" dir="ltr">
+  <div class="err" id="sheetErr"></div>
+  <div class="row"><button class="ghost" id="sheetCancel">إلغاء</button><button class="primary grow" id="sheetOk">حفظ المفتاح</button></div>
+  <details><summary>كيف أصنع المفتاح؟</summary>
+    <p class="hint">GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Repository access: Only select repositories → darkcp0/MovieFlix. Permissions → Repository permissions → Contents: Read and write.</p>
+  </details>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -55,41 +78,135 @@ h2{font-size:17px;margin:6px 0 4px}
   'use strict';
   var OWNER='darkcp0', REPO='MovieFlix', BRANCH='main';
   var API='https://api.github.com/repos/'+OWNER+'/'+REPO+'/contents/';
+  var REPOAPI='https://api.github.com/repos/'+OWNER+'/'+REPO;
   var LS='mf_admin_token';
   var view=document.getElementById('view'), bar=document.getElementById('bar'),
-      toastEl=document.getElementById('toast'),
-      outBtn=document.getElementById('out'), addBtn=document.getElementById('addBtn');
-  var data=[], ov={deleted:[],edits:{},added:[]}, editing=null, draft=null;
+      toastEl=document.getElementById('toast'), banner=document.getElementById('banner'),
+      outBtn=document.getElementById('out'), addBtn=document.getElementById('addBtn'),
+      sheet=document.getElementById('sheet'), sheetTitle=document.getElementById('sheetTitle'),
+      sheetSub=document.getElementById('sheetSub'), sheetErr=document.getElementById('sheetErr'),
+      sheetOk=document.getElementById('sheetOk'), sheetCancel=document.getElementById('sheetCancel'),
+      tkInput=document.getElementById('tk');
+  var data=[], ov={deleted:[],edits:{},added:[]}, editing=null, draft=null, loaded=false;
 
   function tok(){ return localStorage.getItem(LS)||''; }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function toast(msg,err){ toastEl.textContent=msg; toastEl.className='toast'+(err?' err':''); toastEl.style.display='block';
-    clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.style.display='none';},5000); }
+    clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.style.display='none';},7000); }
   function b64enc(str){ var b=new TextEncoder().encode(str), s=''; for(var i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return btoa(s); }
   function b64dec(b64){ var s=atob(b64.replace(/\s/g,'')), b=new Uint8Array(s.length); for(var i=0;i<s.length;i++) b[i]=s.charCodeAt(i); return new TextDecoder().decode(b); }
   function bytesToB64(buf){ var b=new Uint8Array(buf), s='', c=0x8000; for(var i=0;i<b.length;i+=c) s+=String.fromCharCode.apply(null,b.subarray(i,i+c)); return btoa(s); }
 
+  // Arabic explanations for what GitHub actually answers
+  function arErr(e){
+    var m=String((e&&e.message)||e||''), st=e&&e.status;
+    if(st===401) return 'المفتاح غير صالح أو منتهي الصلاحية. أنشئ مفتاحاً جديداً وألصقه هنا.';
+    if(st===403) return 'المفتاح لا يملك صلاحية الكتابة. أضف Contents: Read and write ثم أعد المحاولة.';
+    if(st===404) return 'المفتاح لا يصل إلى المستودع. تأكد أنك اخترت darkcp0/MovieFlix في صلاحيات المفتاح.';
+    if(st===409) return 'تعارض في النسخة: تغيّر الملف أثناء الحفظ. أعد المحاولة الآن.';
+    if(st===422) return 'GitHub رفض الطلب (422): '+(m||'تحقق من المفتاح وصلاحياته');
+    if(/Failed to fetch|NetworkError|load failed/i.test(m)) return 'تعذّر الاتصال بـ GitHub. تحقق من الشبكة ثم أعد المحاولة.';
+    return m||'خطأ غير معروف';
+  }
   function gh(path,opts){
     opts=opts||{};
     var h={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
     if(tok()) h['Authorization']='Bearer '+tok();
     if(opts.body) h['Content-Type']='application/json';
     return fetch(API+path+(opts.query||''),{method:opts.method||'GET',headers:h,body:opts.body?JSON.stringify(opts.body):undefined})
-      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.message)||('HTTP '+r.status)); return j; }); });
+      .then(function(r){
+        return r.json().catch(function(){return {};}).then(function(j){
+          if(!r.ok){ var e=new Error((j&&j.message)||('HTTP '+r.status)); e.status=r.status; throw e; }
+          return j;
+        });
+      });
+  }
+  function checkToken(){
+    var h={'Accept':'application/vnd.github+json','Authorization':'Bearer '+tok()};
+    return fetch(REPOAPI,{headers:h}).then(function(r){
+      return r.json().catch(function(){return {};}).then(function(j){
+        if(!r.ok){ var e=new Error((j&&j.message)||('HTTP '+r.status)); e.status=r.status; throw e; }
+        if(!j.permissions || !j.permissions.push){ var e2=new Error('no push'); e2.status=403; throw e2; }
+        return j;
+      });
+    });
+  }
+
+  // ---------- banner: read-only until a key exists ----------
+  function setChrome(){
+    var has=!!tok();
+    outBtn.hidden=!has;
+    if(has){
+      banner.className='banner ok'; banner.hidden=false;
+      banner.innerHTML='<span class="grow">متصل: التعديل والحذف والإضافة تُحفظ في overrides.json وتبقى بعد كل تحديث من القناة.</span>'+
+        '<button class="ghost" id="bOut">خروج</button>';
+      var b=document.getElementById('bOut'); if(b) b.onclick=signOut;
+    } else {
+      banner.className='banner'; banner.hidden=false;
+      banner.innerHTML='<span class="grow">للقراءة فقط: كل العناوين ظاهرة، ومفتاح GitHub مطلوب فقط عند الحفظ أو الحذف أو الإضافة.</span>'+
+        '<button class="primary" id="bKey">أضف المفتاح</button>';
+      var k=document.getElementById('bKey'); if(k) k.onclick=function(){ askToken().catch(function(){}); };
+    }
+  }
+
+  // ---------- token sheet ----------
+  var sheetResolve=null;
+  function sheetOpen(title,sub){
+    sheetTitle.textContent=title||'أضف مفتاح GitHub';
+    sheetSub.textContent=sub||'يُطلب المفتاح مرة واحدة. يبقى في هذا المتصفح فقط.';
+    sheetErr.textContent=''; tkInput.value=''; sheet.classList.add('on');
+    setTimeout(function(){ tkInput.focus(); },50);
+  }
+  function sheetClose(){ sheet.classList.remove('on'); }
+  function askToken(){
+    if(tok()) return Promise.resolve();
+    return new Promise(function(resolve,reject){
+      sheetOpen('أضف مفتاح GitHub للحفظ','تعديلاتك محفوظة في هذه الصفحة. المفتاح يُطلب مرة واحدة ويبقى في هذا المتصفح.');
+      sheetResolve={resolve:resolve,reject:reject};
+    });
+  }
+  sheetOk.onclick=function(){
+    var v=tkInput.value.trim();
+    if(!v){ sheetErr.textContent='ألصق المفتاح أولاً.'; return; }
+    sheetErr.textContent='جارٍ التحقق…';
+    localStorage.setItem(LS,v);
+    checkToken().then(function(){
+      sheetClose(); setChrome();
+      if(sheetResolve){ var r=sheetResolve; sheetResolve=null; r.resolve(); }
+      toast('تم حفظ المفتاح. الكتابة متاحة الآن.');
+      if(!loaded) boot();
+    }).catch(function(e){
+      localStorage.removeItem(LS);
+      sheetErr.textContent=arErr(e);
+    });
+  };
+  sheetCancel.onclick=function(){
+    sheetClose();
+    if(sheetResolve){ var r=sheetResolve; sheetResolve=null; r.reject(new Error('cancelled')); }
+  };
+  tkInput.onkeydown=function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); sheetOk.click(); } };
+
+  function signOut(){
+    if(!tok()) return;
+    if(!confirm('خروج ومسح المفتاح من هذا المتصفح؟')) return;
+    localStorage.removeItem(LS); ov={deleted:[],edits:{},added:[]}; location.hash='';
+    setChrome(); render();
   }
 
   // ---------- data ----------
   function loadCatalogue(){
     return fetch('../data.json?t='+Date.now()).then(function(r){return r.json();}).then(function(d){
-      data=d; render();
-    }).catch(function(){ toast('تعذّر تحميل الكتالوج العام',true); });
+      data=d; loaded=true; render();
+    }).catch(function(e){
+      view.innerHTML='<p class="hint">تعذّر تحميل الكتالوج العام: '+esc(arErr(e))+'</p>';
+    });
   }
   function loadOverrides(){
     if(!tok()) return Promise.resolve();
     return gh('overrides.json',{query:'?ref='+BRANCH}).then(function(f){
       ov=JSON.parse(b64dec(f.content)); ov._sha=f.sha; ov.deleted=ov.deleted||[]; ov.edits=ov.edits||{}; ov.added=ov.added||[];
     }).catch(function(e){
-      if(String(e.message).indexOf('Not Found')>=0){ ov={deleted:[],edits:{},added:[],_sha:null}; return; }
+      if(e.status===404){ ov={deleted:[],edits:{},added:[],_sha:null}; return; }
       throw e;
     });
   }
@@ -101,23 +218,28 @@ h2{font-size:17px;margin:6px 0 4px}
     return Object.keys(byId).map(function(k){return byId[k];}).sort(function(a,b){return b.id-a.id;});
   }
   function save(){
-    if(!tok()){ toast('أضف مفتاح GitHub أولاً للحفظ',true); location.hash='#/token'; return Promise.reject(new Error('no token')); }
-    var body={message:'Admin panel: update overrides',content:b64enc(JSON.stringify({deleted:ov.deleted,edits:ov.edits,added:ov.added},null,1)),branch:BRANCH};
-    if(ov._sha) body.sha=ov._sha;
-    return gh('overrides.json',{method:'PUT',body:body}).then(function(res){
+    var payload=JSON.stringify({deleted:ov.deleted,edits:ov.edits,added:ov.added},null,1);
+    return askToken().then(function(){
+      var body={message:'Admin panel: update overrides',content:b64enc(payload),branch:BRANCH};
+      if(ov._sha) body.sha=ov._sha;
+      return gh('overrides.json',{method:'PUT',body:body});
+    }).then(function(res){
       ov._sha=res.content.sha;
       return pushData();
     }).then(function(){
       toast('تم الحفظ. الموقع يتحدّث خلال دقيقة تقريباً.');
       return loadCatalogue();
-    }).catch(function(e){ toast('فشل الحفظ: '+e.message,true); throw e; });
+    }).catch(function(e){
+      if(String(e.message)==='cancelled') return;
+      toast('فشل الحفظ: '+arErr(e),true);
+    });
   }
   function pushData(){
-    // write data.json too so the site updates now; the next refresh rebuilds it with the same overrides applied
+    // data.json is rebuilt from store.json + overrides on every refresh, so this only makes the site update now
     var rows=merged();
     return gh('data.json',{query:'?ref='+BRANCH}).then(function(f){
       return gh('data.json',{method:'PUT',body:{message:'Admin panel: publish overrides',content:b64enc(JSON.stringify(rows)),sha:f.sha,branch:BRANCH}});
-    }).catch(function(e){ toast('حُفظت التعديلات، لكن نشر data.json فشل: '+e.message,true); });
+    }).catch(function(e){ toast('حُفظت التعديلات في overrides.json، لكن نشر data.json فشل: '+arErr(e),true); });
   }
   function uploadPoster(id,fileOrBuf,isUrl){
     var p;
@@ -136,40 +258,19 @@ h2{font-size:17px;margin:6px 0 4px}
 
   // ---------- views ----------
   function render(){
-    if(location.hash==='#/token') return renderToken();
-    outBtn.hidden=false; outBtn.textContent = tok()? 'خروج' : 'المفتاح'; addBtn.hidden=false;
+    if(!loaded) return;
     if(location.hash.indexOf('#/edit/')===0) return renderEdit(+location.hash.split('/')[2]);
     if(location.hash==='#/add') return renderAdd();
     return renderList();
   }
-  function renderToken(){
-    outBtn.hidden=true; addBtn.hidden=true; bar.hidden=true;
-    view.innerHTML='<h2>اللوحة خاصة</h2>'+
-      '<p class="hint">هذه الصفحة ليست مخفية، فهي صفحة ثابتة على GitHub Pages: من يعرف رابطها يستطيع فتحها. '+
-      'ما يحميها أن أي قراءة أو كتابة تحتاج مفتاحك، والمفتاح يبقى في هذا المتصفح فقط — لا يُرسل إلى الموقع ولا إلى أي طرف آخر.</p>'+
-      '<label>GitHub fine-grained token — صلاحية Contents: Read and write على مستودع MovieFlix فقط</label>'+
-      '<input id="tk" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false">'+
-      '<div class="row"><button class="primary grow" id="saveTok">حفظ المفتاح</button></div>'+
-      '<p class="hint">تُنشئه من GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token، '+
-      'تختار Repository access: Only select repositories → darkcp0/MovieFlix، و Permissions → Repository permissions → Contents: Read and write. '+
-      'المفتاح لا يُحفظ في المستودع ولا في الموقع، وزر «خروج» يمسحه من المتصفح.</p>';
-    document.getElementById('saveTok').onclick=function(){
-      var v=document.getElementById('tk').value.trim();
-      if(!v) return toast('ألصق المفتاح أولاً',true);
-      localStorage.setItem(LS,v);
-      gh('',{}).then(function(repo){
-        if(!repo.permissions || !repo.permissions.push) throw new Error('المفتاح لا يملك صلاحية الكتابة على هذا المستودع');
-        return loadOverrides().then(loadCatalogue);
-      }).then(function(){ toast('تم حفظ المفتاح'); location.hash=''; render(); }).catch(function(e){
-        localStorage.removeItem(LS); toast('المفتاح غير صالح: '+e.message,true);
-      });
-    };
-  }
   function renderList(){
     var q=(renderList._q||'').toLowerCase();
     var rows=merged().filter(function(r){ return !q || (r.t||'').toLowerCase().indexOf(q)>=0; });
+    var note = tok()
+      ? rows.length+' عنوان · التعديل والحذف هنا يُحفظان في overrides.json ويبقيان بعد كل تحديث من القناة.'
+      : rows.length+' عنوان · للعرض فقط. لإضافة أو تعديل أو حذف عنوان أضف مفتاح GitHub من الأعلى.';
     view.innerHTML='<input id="q" placeholder="ابحث في العناوين" value="'+esc(renderList._q||'')+'">'+
-      '<p class="hint" style="margin-top:8px">'+rows.length+' عنوان · التعديل والحذف هنا يُحفظان في overrides.json ويبقيان بعد كل تحديث من القناة.</p>'+
+      '<p class="hint" style="margin-top:8px">'+note+'</p>'+
       rows.slice(0,400).map(function(r){
         var poster=r.img?'<img loading="lazy" src="../posters/'+r.id+'.jpg" alt="">':'<div class="ph">لا ملصق</div>';
         return '<div class="card">'+poster+'<div class="m">'+
@@ -224,7 +325,7 @@ h2{font-size:17px;margin:6px 0 4px}
       else { ov.edits[id]=Object.assign(ov.edits[id]||{},f); }
       var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
       var p=(img||url)?uploadPoster(id, img||url, !img):Promise.resolve();
-      p.then(save).then(function(){ location.hash=''; }).catch(function(){});
+      p.then(save).then(function(){ if(tok()) location.hash=''; }).catch(function(e){ toast('تعذّر رفع الملصق: '+arErr(e),true); });
     };
   }
   function renderAdd(){
@@ -242,20 +343,20 @@ h2{font-size:17px;margin:6px 0 4px}
       ov.added.push(rec);
       var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
       var p=(img||url)?uploadPoster(next, img||url, !img):Promise.resolve();
-      p.then(save).then(function(){ location.hash=''; }).catch(function(){});
+      p.then(save).then(function(){ if(tok()) location.hash=''; }).catch(function(e){ toast('تعذّر رفع الملصق: '+arErr(e),true); });
     };
   }
 
-  outBtn.onclick=function(){
-    if(!tok()){ location.hash='#/token'; return; }
-    if(!confirm('خروج ومسح المفتاح من هذا المتصفح؟')) return;
-    localStorage.removeItem(LS); ov={deleted:[],edits:{},added:[]}; location.hash=''; render();
-  };
   addBtn.onclick=function(){ location.hash='#/add'; };
+  outBtn.onclick=signOut;
   window.addEventListener('hashchange',render);
 
-  loadCatalogue();
-  if(tok()){ loadOverrides().then(loadCatalogue).catch(function(e){ toast('تعذّر قراءة overrides: '+e.message,true); }); }
+  function boot(){
+    setChrome();
+    var ready = tok() ? loadOverrides().then(loadCatalogue).catch(function(e){ toast('تعذّر قراءة overrides: '+arErr(e),true); return loadCatalogue(); }) : loadCatalogue();
+    return ready;
+  }
+  boot();
 })();
 </script>
 </body>
