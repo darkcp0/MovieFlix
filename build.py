@@ -206,6 +206,67 @@ def enrich(records, budget):
     return filled, blank
 
 
+OVERRIDES = os.path.join(ROOT, 'overrides.json')
+
+
+def apply_overrides(records):
+    """Apply the admin panel's overrides last: deletes, edits, then added records.
+
+    overrides.json is the panel's own file, so a channel refresh never undoes a
+    manual change: a deleted film stays deleted, an edited field keeps its value,
+    and a hand-added record survives.
+    """
+    if not os.path.exists(OVERRIDES):
+        return
+    try:
+        with open(OVERRIDES, encoding='utf-8') as f:
+            ov = json.load(f)
+    except Exception as e:
+        print('  overrides: unreadable (%s), ignoring' % e)
+        return
+    deleted = 0
+    for rid in ov.get('deleted', []) or []:
+        try:
+            rid = int(rid)
+        except (TypeError, ValueError):
+            continue
+        if records.pop(rid, None) is not None:
+            deleted += 1
+    edited = 0
+    for rid, fields in (ov.get('edits') or {}).items():
+        try:
+            rid = int(rid)
+        except (TypeError, ValueError):
+            continue
+        rec = records.get(rid)
+        if not rec or not isinstance(fields, dict):
+            continue
+        for k, v in fields.items():
+            if k in ('id',):
+                continue
+            rec[k] = v
+        rec['rs'] = 'panel'
+        edited += 1
+    added = 0
+    for rec in ov.get('added', []) or []:
+        if not isinstance(rec, dict) or 'id' not in rec:
+            continue
+        try:
+            rid = int(rec['id'])
+        except (TypeError, ValueError):
+            continue
+        if rid < 900000:
+            continue
+        rec = dict(rec)
+        rec['id'] = rid
+        rec.setdefault('d', time.strftime('%Y-%m-%d', time.gmtime()))
+        rec['e'] = True
+        rec['rs'] = 'panel'
+        records[rid] = rec
+        added += 1
+    print('  overrides: %d deleted, %d edited, %d added' % (deleted, edited, added))
+
+
 def se(s):
     s = EMOJI.sub(' ', s)
     s = re.sub(r'^[\s\-|•·:،,➡⬅_]+', '', s)
@@ -490,6 +551,8 @@ def main():
     records = dict(existing)
     for rec in added + updated:
         records[rec['id']] = rec
+
+    apply_overrides(records)
 
     budget = {'left': LOOKUP_BUDGET}
     enrich([records[k] for k in sorted(records, reverse=True)], budget)
