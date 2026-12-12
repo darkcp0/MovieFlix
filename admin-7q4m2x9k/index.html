@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+<title>لوحة الإدارة — MovieFlix</title>
+<style>
+:root{--bg:#0b0b0f;--card:#16161c;--line:#2a2a33;--txt:#f2f2f4;--dim:#9a9aa6;--red:#e50914;--ok:#1db954}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:"Noto Kufi Arabic","Segoe UI",Tahoma,system-ui,sans-serif;font-size:15px;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:10;background:rgba(11,11,15,.97);border-bottom:1px solid var(--line);padding:12px 14px;display:flex;align-items:center;gap:10px}
+header b{font:800 16px/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:.4px;direction:ltr}
+header b span{color:var(--red)}
+header .sp{margin-inline-start:auto;display:flex;gap:8px}
+main{padding:14px 14px 96px;max-width:760px;margin:0 auto}
+button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:11px 14px;background:#2a2a33;color:#fff}
+button.primary{background:var(--red)}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button.sm{padding:8px 10px;font-size:13px}
+input,textarea,select{width:100%;font:inherit;color:var(--txt);background:#101015;border:1px solid var(--line);border-radius:8px;padding:11px 12px}
+textarea{min-height:110px;line-height:1.7}
+label{display:block;margin:12px 0 6px;color:var(--dim);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:flex;gap:12px;align-items:center}
+.card img,.card .ph{width:56px;height:84px;object-fit:cover;border-radius:6px;background:#242430;flex:none}
+.card .ph{display:flex;align-items:center;justify-content:center;color:#55556a;font-size:11px;text-align:center}
+.card .m{min-width:0;flex:1}
+.card .t{font-weight:700;direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .s{color:var(--dim);font-size:12px;margin-top:4px}
+.row{display:flex;gap:8px;margin-top:8px}
+.hint{color:var(--dim);font-size:12.5px;line-height:1.8}
+.bar{position:fixed;inset-inline:0;bottom:0;background:rgba(11,11,15,.98);border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:space-between}
+.toast{position:fixed;inset-inline:14px;bottom:86px;background:#1f2b22;border:1px solid #2f6b40;color:#d7f5df;padding:11px 13px;border-radius:10px;font-size:13.5px;display:none}
+.toast.err{background:#2b1d1f;border-color:#6b2f36;color:#f5d7dc}
+.pill{display:inline-block;padding:3px 8px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;color:var(--dim);margin-inline-end:6px}
+h2{font-size:17px;margin:6px 0 4px}
+.grow{flex:1}
+</style>
+</head>
+<body>
+<header>
+  <b>MOVIE<span>FLIX</span></b>
+  <span class="pill">لوحة الإدارة</span>
+  <span class="sp">
+    <button class="sm ghost" id="out" hidden>خروج</button>
+    <button class="sm primary" id="addBtn" hidden>+ إضافة</button>
+  </span>
+</header>
+<main id="view"></main>
+<div class="bar" id="bar" hidden></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  'use strict';
+  var OWNER='darkcp0', REPO='MovieFlix', BRANCH='main';
+  var API='https://api.github.com/repos/'+OWNER+'/'+REPO+'/contents/';
+  var LS='mf_admin_token';
+  var view=document.getElementById('view'), bar=document.getElementById('bar'),
+      toastEl=document.getElementById('toast'),
+      outBtn=document.getElementById('out'), addBtn=document.getElementById('addBtn');
+  var data=[], ov={deleted:[],edits:{},added:[]}, editing=null, draft=null;
+
+  function tok(){ return localStorage.getItem(LS)||''; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function toast(msg,err){ toastEl.textContent=msg; toastEl.className='toast'+(err?' err':''); toastEl.style.display='block';
+    clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.style.display='none';},5000); }
+  function b64enc(str){ var b=new TextEncoder().encode(str), s=''; for(var i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return btoa(s); }
+  function b64dec(b64){ var s=atob(b64.replace(/\s/g,'')), b=new Uint8Array(s.length); for(var i=0;i<s.length;i++) b[i]=s.charCodeAt(i); return new TextDecoder().decode(b); }
+  function bytesToB64(buf){ var b=new Uint8Array(buf), s='', c=0x8000; for(var i=0;i<b.length;i+=c) s+=String.fromCharCode.apply(null,b.subarray(i,i+c)); return btoa(s); }
+
+  function gh(path,opts){
+    opts=opts||{};
+    var h={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+    if(tok()) h['Authorization']='Bearer '+tok();
+    if(opts.body) h['Content-Type']='application/json';
+    return fetch(API+path+(opts.query||''),{method:opts.method||'GET',headers:h,body:opts.body?JSON.stringify(opts.body):undefined})
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error((j&&j.message)||('HTTP '+r.status)); return j; }); });
+  }
+
+  // ---------- data ----------
+  function loadCatalogue(){
+    return fetch('../data.json?t='+Date.now()).then(function(r){return r.json();}).then(function(d){
+      data=d; render();
+    }).catch(function(){ toast('تعذّر تحميل الكتالوج العام',true); });
+  }
+  function loadOverrides(){
+    if(!tok()) return Promise.resolve();
+    return gh('overrides.json',{query:'?ref='+BRANCH}).then(function(f){
+      ov=JSON.parse(b64dec(f.content)); ov._sha=f.sha; ov.deleted=ov.deleted||[]; ov.edits=ov.edits||{}; ov.added=ov.added||[];
+    }).catch(function(e){
+      if(String(e.message).indexOf('Not Found')>=0){ ov={deleted:[],edits:{},added:[],_sha:null}; return; }
+      throw e;
+    });
+  }
+  function merged(){
+    var byId={}; data.forEach(function(r){ byId[r.id]=Object.assign({},r); });
+    (ov.deleted||[]).forEach(function(id){ delete byId[+id]; });
+    Object.keys(ov.edits||{}).forEach(function(id){ if(byId[+id]) Object.assign(byId[+id],ov.edits[id]); });
+    (ov.added||[]).forEach(function(r){ byId[+r.id]=Object.assign({},r); });
+    return Object.keys(byId).map(function(k){return byId[k];}).sort(function(a,b){return b.id-a.id;});
+  }
+  function save(){
+    var body={message:'Admin panel: update overrides',content:b64enc(JSON.stringify({deleted:ov.deleted,edits:ov.edits,added:ov.added},null,1)),branch:BRANCH};
+    if(ov._sha) body.sha=ov._sha;
+    return gh('overrides.json',{method:'PUT',body:body}).then(function(res){
+      ov._sha=res.content.sha;
+      return pushData();
+    }).then(function(){
+      toast('تم الحفظ. الموقع يتحدّث خلال دقيقة تقريباً.');
+      return loadCatalogue();
+    }).catch(function(e){ toast('فشل الحفظ: '+e.message,true); throw e; });
+  }
+  function pushData(){
+    // write data.json too so the site updates now; the next refresh rebuilds it with the same overrides applied
+    var rows=merged();
+    return gh('data.json',{query:'?ref='+BRANCH}).then(function(f){
+      return gh('data.json',{method:'PUT',body:{message:'Admin panel: publish overrides',content:b64enc(JSON.stringify(rows)),sha:f.sha,branch:BRANCH}});
+    }).catch(function(e){ toast('حُفظت التعديلات، لكن نشر data.json فشل: '+e.message,true); });
+  }
+  function uploadPoster(id,fileOrBuf,isUrl){
+    var p;
+    if(isUrl){ p=fetch(fileOrBuf).then(function(r){ if(!r.ok) throw new Error('تعذّر تنزيل الصورة'); return r.arrayBuffer(); }); }
+    else { p=new Promise(function(res,rej){ var fr=new FileReader(); fr.onload=function(){res(fr.result);}; fr.onerror=rej; fr.readAsArrayBuffer(fileOrBuf); }); }
+    return p.then(function(buf){
+      var b64=bytesToB64(buf);
+      return gh('posters/'+id+'.jpg',{query:'?ref='+BRANCH}).then(function(f){return f.sha;}).catch(function(){return null;})
+        .then(function(sha){
+          var body={message:'Admin panel: poster '+id,content:b64,sha:sha,branch:BRANCH};
+          if(!sha) delete body.sha;
+          return gh('posters/'+id+'.jpg',{method:'PUT',body:body});
+        });
+    });
+  }
+
+  // ---------- views ----------
+  function render(){
+    if(!tok()) return renderToken();
+    outBtn.hidden=false; addBtn.hidden=false;
+    if(location.hash.indexOf('#/edit/')===0) return renderEdit(+location.hash.split('/')[2]);
+    if(location.hash==='#/add') return renderAdd();
+    return renderList();
+  }
+  function renderToken(){
+    outBtn.hidden=true; addBtn.hidden=true; bar.hidden=true;
+    view.innerHTML='<h2>اللوحة خاصة</h2>'+
+      '<p class="hint">هذه الصفحة ليست مخفية، فهي صفحة ثابتة على GitHub Pages: من يعرف رابطها يستطيع فتحها. '+
+      'ما يحميها أن أي قراءة أو كتابة تحتاج مفتاحك، والمفتاح يبقى في هذا المتصفح فقط — لا يُرسل إلى الموقع ولا إلى أي طرف آخر.</p>'+
+      '<label>GitHub fine-grained token — صلاحية Contents: Read and write على مستودع MovieFlix فقط</label>'+
+      '<input id="tk" type="password" placeholder="github_pat_..." autocomplete="off" spellcheck="false">'+
+      '<div class="row"><button class="primary grow" id="saveTok">حفظ المفتاح</button></div>'+
+      '<p class="hint">تُنشئه من GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token، '+
+      'تختار Repository access: Only select repositories → darkcp0/MovieFlix، و Permissions → Repository permissions → Contents: Read and write. '+
+      'المفتاح لا يُحفظ في المستودع ولا في الموقع، وزر «خروج» يمسحه من المتصفح.</p>';
+    document.getElementById('saveTok').onclick=function(){
+      var v=document.getElementById('tk').value.trim();
+      if(!v) return toast('ألصق المفتاح أولاً',true);
+      localStorage.setItem(LS,v);
+      gh('',{}).then(function(repo){
+        if(!repo.permissions || !repo.permissions.push) throw new Error('المفتاح لا يملك صلاحية الكتابة على هذا المستودع');
+        return loadOverrides().then(loadCatalogue);
+      }).then(function(){ toast('تم حفظ المفتاح'); }).catch(function(e){
+        localStorage.removeItem(LS); toast('المفتاح غير صالح: '+e.message,true);
+      });
+    };
+  }
+  function renderList(){
+    var q=(renderList._q||'').toLowerCase();
+    var rows=merged().filter(function(r){ return !q || (r.t||'').toLowerCase().indexOf(q)>=0; });
+    view.innerHTML='<input id="q" placeholder="ابحث في العناوين" value="'+esc(renderList._q||'')+'">'+
+      '<p class="hint" style="margin-top:8px">'+rows.length+' عنوان · التعديل والحذف هنا يُحفظان في overrides.json ويبقيان بعد كل تحديث من القناة.</p>'+
+      rows.slice(0,400).map(function(r){
+        var poster=r.img?'<img loading="lazy" src="../posters/'+r.id+'.jpg" alt="">':'<div class="ph">لا ملصق</div>';
+        return '<div class="card">'+poster+'<div class="m">'+
+          '<div class="t">'+esc(r.t||'بدون عنوان')+'</div>'+
+          '<div class="s">'+esc(r.y||'—')+' · '+(r.r?'★ '+esc(r.r):'بدون تقييم')+' · '+esc((r.g||[]).join(' / ')||'بدون تصنيف')+'</div>'+
+          '<div class="row"><button class="sm" data-edit="'+r.id+'">تعديل</button>'+
+          '<button class="sm ghost" data-del="'+r.id+'">حذف</button></div>'+
+        '</div></div>';
+      }).join('');
+    var qi=document.getElementById('q');
+    qi.oninput=function(){ renderList._q=qi.value; var p=qi.selectionStart; renderList(); var n=document.getElementById('q'); n.focus(); try{n.setSelectionRange(p,p);}catch(e){} };
+    view.querySelectorAll('[data-edit]').forEach(function(b){ b.onclick=function(){ location.hash='#/edit/'+b.getAttribute('data-edit'); }; });
+    view.querySelectorAll('[data-del]').forEach(function(b){ b.onclick=function(){
+      var id=+b.getAttribute('data-del'); var r=merged().filter(function(x){return x.id===id;})[0]||{};
+      if(!confirm('حذف «'+(r.t||id)+'» من الموقع؟')) return;
+      if(ov.added.some(function(x){return +x.id===id;})) ov.added=ov.added.filter(function(x){return +x.id!==id;});
+      if(ov.deleted.indexOf(id)<0) ov.deleted.push(id);
+      delete ov.edits[id];
+      save();
+    }; });
+  }
+  function fields(r){
+    return '<label>العنوان</label><input id="f_t" value="'+esc(r.t||'')+'">'+
+      '<label>السنة</label><input id="f_y" value="'+esc(r.y||'')+'" inputmode="numeric">'+
+      '<label>التقييم (من 10 — اتركه فارغاً إن لم يكن معروفاً)</label><input id="f_r" value="'+esc(r.r||'')+'" inputmode="decimal">'+
+      '<label>التصنيفات (افصل بينها بفاصلة)</label><input id="f_g" value="'+esc((r.g||[]).join(', '))+'">'+
+      '<label>القصة</label><textarea id="f_p">'+esc(r.p||'')+'</textarea>'+
+      '<label>رابط المشاهدة</label><input id="f_w" value="'+esc(r.w||'')+'" dir="ltr">'+
+      '<label>النوع</label><select id="f_k"><option value="فيلم"'+(r.k==='فيلم'?' selected':'')+'>فيلم</option>'+
+        '<option value="مسلسل"'+(r.k==='مسلسل'?' selected':'')+'>مسلسل</option><option value=""'+(!r.k?' selected':'')+'>غير محدد</option></select>'+
+      '<label>ملصق جديد (رفع صورة)</label><input id="f_img" type="file" accept="image/*">'+
+      '<label>أو رابط صورة</label><input id="f_imgurl" placeholder="https://..." dir="ltr">'+
+      '<p class="hint">الملصق يُحفظ في posters/'+(r.id||'ID')+'.jpg داخل المستودع.</p>';
+  }
+  function readFields(){
+    var g=document.getElementById('f_g').value.split(',').map(function(s){return s.trim();}).filter(Boolean);
+    return {t:document.getElementById('f_t').value.trim(), y:document.getElementById('f_y').value.trim(),
+            r:document.getElementById('f_r').value.trim(), g:g, p:document.getElementById('f_p').value.trim(),
+            w:document.getElementById('f_w').value.trim(), k:document.getElementById('f_k').value};
+  }
+  function renderEdit(id){
+    var r=merged().filter(function(x){return x.id===id;})[0];
+    if(!r){ view.innerHTML='<p class="hint">لم أجد هذا العنوان.</p>'; bar.hidden=true; return; }
+    editing=id;
+    view.innerHTML='<h2>تعديل: '+esc(r.t||id)+'</h2>'+fields(r);
+    bar.hidden=false;
+    bar.innerHTML='<button class="ghost" id="cancel">رجوع</button><button class="primary grow" id="save">حفظ التعديل</button>';
+    document.getElementById('cancel').onclick=function(){ location.hash=''; };
+    document.getElementById('save').onclick=function(){
+      var f=readFields(); f.img=true;
+      if(ov.added.some(function(x){return +x.id===id;})){ var a=ov.added.filter(function(x){return +x.id===id;})[0]; Object.assign(a,f); }
+      else { ov.edits[id]=Object.assign(ov.edits[id]||{},f); }
+      var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
+      var p=(img||url)?uploadPoster(id, img||url, !img):Promise.resolve();
+      p.then(save).then(function(){ location.hash=''; }).catch(function(){});
+    };
+  }
+  function renderAdd(){
+    var next=900001; ov.added.forEach(function(r){ if(+r.id>=next) next=+r.id+1; });
+    var r={id:next,t:'',y:'',r:'',g:[],p:'',w:'',k:'فيلم',img:false};
+    draft=r;
+    view.innerHTML='<h2>إضافة عنوان (رقم '+next+')</h2>'+fields(r);
+    bar.hidden=false;
+    bar.innerHTML='<button class="ghost" id="cancel">رجوع</button><button class="primary grow" id="save">إضافة</button>';
+    document.getElementById('cancel').onclick=function(){ location.hash=''; };
+    document.getElementById('save').onclick=function(){
+      var f=readFields();
+      if(!f.t){ return toast('العنوان مطلوب',true); }
+      var rec=Object.assign({id:next,img:true,e:true,d:new Date().toISOString().slice(0,10),v:0},f);
+      ov.added.push(rec);
+      var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
+      var p=(img||url)?uploadPoster(next, img||url, !img):Promise.resolve();
+      p.then(save).then(function(){ location.hash=''; }).catch(function(){});
+    };
+  }
+
+  outBtn.onclick=function(){
+    if(!confirm('خروج ومسح المفتاح من هذا المتصفح؟')) return;
+    localStorage.removeItem(LS); ov={deleted:[],edits:{},added:[]}; location.hash=''; render();
+  };
+  addBtn.onclick=function(){ location.hash='#/add'; };
+  window.addEventListener('hashchange',render);
+
+  if(tok()){ loadOverrides().then(loadCatalogue).catch(function(e){ toast('تعذّر قراءة overrides: '+e.message,true); loadCatalogue(); }); }
+  else { render(); }
+})();
+</script>
+</body>
+</html>
