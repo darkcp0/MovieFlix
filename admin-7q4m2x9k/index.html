@@ -90,6 +90,7 @@ h2{font-size:17px;margin:6px 0 4px}
   var data=[], ov={deleted:[],edits:{},added:[]}, editing=null, draft=null, loaded=false;
 
   function tok(){ return localStorage.getItem(LS)||''; }
+  function rid(v){ var n=+v; return (isFinite(n) && n>0) ? String(Math.floor(n)) : '0'; }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
   function toast(msg,err){ toastEl.textContent=msg; toastEl.className='toast'+(err?' err':''); toastEl.style.display='block';
     clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.style.display='none';},7000); }
@@ -272,12 +273,12 @@ h2{font-size:17px;margin:6px 0 4px}
     view.innerHTML='<input id="q" placeholder="ابحث في العناوين" value="'+esc(renderList._q||'')+'">'+
       '<p class="hint" style="margin-top:8px">'+note+'</p>'+
       rows.slice(0,400).map(function(r){
-        var poster=r.img?'<img loading="lazy" src="../posters/'+r.id+'.jpg" alt="">':'<div class="ph">لا ملصق</div>';
+        var poster=r.img?'<img loading="lazy" src="../posters/'+rid(r.id)+'.jpg" alt="">':'<div class="ph">لا ملصق</div>';
         return '<div class="card">'+poster+'<div class="m">'+
           '<div class="t">'+esc(r.t||'بدون عنوان')+'</div>'+
           '<div class="s">'+esc(r.y||'—')+' · '+(r.r?'★ '+esc(r.r):'بدون تقييم')+' · '+esc((r.g||[]).join(' / ')||'بدون تصنيف')+'</div>'+
-          '<div class="row"><button class="sm" data-edit="'+r.id+'">تعديل</button>'+
-          '<button class="sm ghost" data-del="'+r.id+'">حذف</button></div>'+
+          '<div class="row"><button class="sm" data-edit="'+rid(r.id)+'">تعديل</button>'+
+          '<button class="sm ghost" data-del="'+rid(r.id)+'">حذف</button></div>'+
         '</div></div>';
       }).join('');
     var qi=document.getElementById('q');
@@ -303,7 +304,7 @@ h2{font-size:17px;margin:6px 0 4px}
         '<option value="مسلسل"'+(r.k==='مسلسل'?' selected':'')+'>مسلسل</option><option value=""'+(!r.k?' selected':'')+'>غير محدد</option></select>'+
       '<label>ملصق جديد (رفع صورة)</label><input id="f_img" type="file" accept="image/*">'+
       '<label>أو رابط صورة</label><input id="f_imgurl" placeholder="https://..." dir="ltr">'+
-      '<p class="hint">الملصق يُحفظ في posters/'+(r.id||'ID')+'.jpg داخل المستودع.</p>';
+      '<p class="hint">الملصق يُحفظ في posters/'+esc(r.id?rid(r.id):'ID')+'.jpg داخل المستودع.</p>';
   }
   function readFields(){
     var g=document.getElementById('f_g').value.split(',').map(function(s){return s.trim();}).filter(Boolean);
@@ -324,6 +325,7 @@ h2{font-size:17px;margin:6px 0 4px}
       if(ov.added.some(function(x){return +x.id===id;})){ var a=ov.added.filter(function(x){return +x.id===id;})[0]; Object.assign(a,f); }
       else { ov.edits[id]=Object.assign(ov.edits[id]||{},f); }
       var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
+      if(!img && url && !/^https:\/\//i.test(url)){ return toast('رابط الصورة يجب أن يبدأ بـ https://',true); }
       var p=(img||url)?uploadPoster(id, img||url, !img):Promise.resolve();
       p.then(save).then(function(){ if(tok()) location.hash=''; }).catch(function(e){ toast('تعذّر رفع الملصق: '+arErr(e),true); });
     };
@@ -342,6 +344,7 @@ h2{font-size:17px;margin:6px 0 4px}
       var rec=Object.assign({id:next,img:true,e:true,d:new Date().toISOString().slice(0,10),v:0},f);
       ov.added.push(rec);
       var img=document.getElementById('f_img').files[0], url=document.getElementById('f_imgurl').value.trim();
+      if(!img && url && !/^https:\/\//i.test(url)){ return toast('رابط الصورة يجب أن يبدأ بـ https://',true); }
       var p=(img||url)?uploadPoster(next, img||url, !img):Promise.resolve();
       p.then(save).then(function(){ if(tok()) location.hash=''; }).catch(function(e){ toast('تعذّر رفع الملصق: '+arErr(e),true); });
     };
