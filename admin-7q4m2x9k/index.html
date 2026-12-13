@@ -244,7 +244,7 @@ h2{font-size:17px;margin:6px 0 4px}
   }
   function uploadPoster(id,fileOrBuf,isUrl){
     var p;
-    if(isUrl){ p=fetch(fileOrBuf).then(function(r){ if(!r.ok) throw new Error('تعذّر تنزيل الصورة'); return r.arrayBuffer(); }); }
+    if(isUrl){ p=fetch(fileOrBuf,{referrerPolicy:'no-referrer'}).then(function(r){ if(!r.ok) throw new Error('تعذّر تنزيل الصورة'); return r.arrayBuffer(); }); }
     else { p=new Promise(function(res,rej){ var fr=new FileReader(); fr.onload=function(){res(fr.result);}; fr.onerror=rej; fr.readAsArrayBuffer(fileOrBuf); }); }
     return p.then(function(buf){
       var b64=bytesToB64(buf);
